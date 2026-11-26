@@ -9,6 +9,8 @@ from contextlib import contextmanager
 
 @dataclass
 class TriggerRegisters:
+    """Data class for easy register access."""
+
     trigger: Register = None
     acq_limit_lower: Register = None
     acq_limit_upper: Register = None
@@ -23,11 +25,14 @@ class TriggerRegisters:
 
 @dataclass
 class TriggerFields:
+    """Data Class for Trigger Register Bitfield Access."""
+
     trigger_mode: BitField = None
     trigger_resets_time_frame_en: BitField = None
     trigger_polarity: BitField = None
     software_histogram_trigger: BitField = None
     trigger_disable: BitField = None
+    stop_continuous_mode: BitField = None
 
 
 class TriggerModes(IntEnum):
@@ -158,16 +163,21 @@ class TriggerController:
 
     @contextmanager
     def disable_while_changing(self):
-        """Ensure the trigger is disabled when chaning mode values"""
+        """Ensure the trigger is disabled when changing mode values."""
         enabled = self.get_enable()
+        continuous = self.get_continuous_enable()
         if enabled:
             self.set_enable(False)
+        if continuous:
+            self.set_continuous_enable(False)
         yield
         if enabled:
             self.set_enable(True)
+        if continuous:
+            self.set_continuous_enable(True)
 
     def get_enable(self) -> bool:
-        """Get if Trigger is enabled. True of bitfield == 0"""
+        """Get if Trigger is enabled. Bitfield marks if triggering is disabled, so invert the value (0  means enabled)."""
         return self.read_field(
             self.registers.trigger,
             self.trig_fields.trigger_disable) == 0
@@ -177,6 +187,18 @@ class TriggerController:
             0 if enable else 1,
             self.registers.trigger,
             self.trig_fields.trigger_disable)
+
+    def get_continuous_enable(self) -> bool:
+        return self.read_field(
+            self.registers.trigger,
+            self.trig_fields.stop_continuous_mode) == 0
+
+    def set_continuous_enable(self, enable: bool):
+        return self.write_field(
+            0 if enable else 1,
+            self.registers.trigger,
+            self.trig_fields.stop_continuous_mode
+        )
 
     def get_mode(self):
         val = self.read_field(self.registers.trigger,
@@ -213,19 +235,20 @@ class TriggerController:
 
     def debug_trigger(self):
         """Send a trigger via software, for testing.
-        Triggers a single pulse in Rising Edge Mode, ignoring the polarity config"""
+        
+        Triggers a single pulse in Rising Edge Mode, ignoring the polarity config
+        """
         field = self.trig_fields.software_histogram_trigger
         # assert bit low, then high, for a single trigger on the rising edge
         self.write_field(0, self.registers.trigger, field)
         self.write_field(1, self.registers.trigger, field)
 
     def read_large_val(self, lower: Register, upper: Register):
-        """Read two registers to get a value that might not fit into a 32 bit number"""
+        """Read two registers to get a value that might not fit into a 32 bit number."""
         return self.read_reg(lower) | (self.read_reg(upper) << 32)
 
     def write_large_val(self, lower: Register, upper: Register, val: int):
-        """Write a value that may be larger than 32 bits to two registers"""
-
+        """Write a value that may be larger than 32 bits to two registers."""
         low_val = val & 0xFFFFFFFF
         up_val = (val >> 32) & 0xFFFFFFFF
 
